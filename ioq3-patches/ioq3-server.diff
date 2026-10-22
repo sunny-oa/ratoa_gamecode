@@ -1,0 +1,187 @@
+diff --git a/code/botlib/be_aas_route.c b/code/botlib/be_aas_route.c
+index 7bdc9f22..47d9b99b 100644
+--- a/code/botlib/be_aas_route.c
++++ b/code/botlib/be_aas_route.c
+@@ -1580,6 +1580,43 @@ aas_routingcache_t *AAS_GetPortalRoutingCache(int clusternum, int areanum, int t
+ 	AAS_LinkCache(cache);
+ 	return cache;
+ } //end of the function AAS_GetPortalRoutingCache
++// SUNNY City: frame routing limit - is the cache AAS_AreaTravelTimeToGoalArea needs first already there?
++static int sunny_deferred = 0;
++static float sunny_lastreport = 0;
++static int AAS_SunnyRouteCached(int areanum, int goalareanum, int travelflags)
++{
++	int clusternum, goalclusternum;
++	aas_routingcache_t *cache;
++	aas_portal_t *portal;
++
++	clusternum = aasworld.areasettings[areanum].cluster;
++	goalclusternum = aasworld.areasettings[goalareanum].cluster;
++	if (clusternum < 0 && goalclusternum > 0)
++	{
++		portal = &aasworld.portals[-clusternum];
++		if (portal->frontcluster == goalclusternum || portal->backcluster == goalclusternum)
++			clusternum = goalclusternum;
++	} //end if
++	else if (clusternum > 0 && goalclusternum < 0)
++	{
++		portal = &aasworld.portals[-goalclusternum];
++		if (portal->frontcluster == clusternum || portal->backcluster == clusternum)
++			goalclusternum = clusternum;
++	} //end if
++	if (clusternum > 0 && goalclusternum > 0 && clusternum == goalclusternum)
++	{
++		cache = aasworld.clusterareacache[clusternum][AAS_ClusterAreaNum(clusternum, goalareanum)];
++	} //end if
++	else
++	{
++		cache = aasworld.portalcache[goalareanum];
++	} //end else
++	for (; cache; cache = cache->next)
++	{
++		if (cache->travelflags == travelflags) return qtrue;
++	} //end for
++	return qfalse;
++} //end of the function AAS_SunnyRouteCached
+ //===========================================================================
+ //
+ // Parameter:			-
+@@ -1634,15 +1671,23 @@ int AAS_AreaRouteToGoalArea(int areanum, vec3_t origin, int goalareanum, int tra
+ 		travelflags |= TFL_DONOTENTER;
+ 	} //end if
+ 	//NOTE: the number of routing updates is limited per frame
+-	/*
+-	if (aasworld.frameroutingupdates > MAX_FRAMEROUTINGUPDATES)
+-	{
+-#ifdef DEBUG
+-		//Log_Write("WARNING: AAS_AreaTravelTimeToGoalArea: frame routing updates overflowed");
+-#endif
+-		return 0;
++	// SUNNY City: frame routing limit. A bot at a door/button toggles routing areas and
++	// AAS_RemoveRoutingCacheUsingArea throws away ALL portal caches; every bot then rebuilt
++	// its routes in the same frame -> multi-second server freezes on big maps (pillcity).
++	// Once this frame has done MAX_FRAMEROUTINGUPDATES cache updates, a lookup that would
++	// need a NEW cache is answered "no route" for now and retried next frame.
++	if (aasworld.frameroutingupdates > MAX_FRAMEROUTINGUPDATES
++			&& !AAS_SunnyRouteCached(areanum, goalareanum, travelflags))
++	{
++		sunny_deferred++;
++		if (aasworld.time - sunny_lastreport > 10)
++		{
++			botimport.Print(PRT_MESSAGE, "AAS: %d route lookups deferred (frame routing limit)\n", sunny_deferred);
++			sunny_deferred = 0;
++			sunny_lastreport = aasworld.time;
++		} //end if
++		return qfalse;
+ 	} //end if
+-	*/
+ 	//
+ 	clusternum = aasworld.areasettings[areanum].cluster;
+ 	goalclusternum = aasworld.areasettings[goalareanum].cluster;
+diff --git a/code/server/sv_ccmds.c b/code/server/sv_ccmds.c
+index 6ae530cd..ab9e9c95 100644
+--- a/code/server/sv_ccmds.c
++++ b/code/server/sv_ccmds.c
+@@ -416,6 +416,46 @@ static void SV_Kick_f( void ) {
+ 	cl->lastPacketTime = svs.time;	// in case there is a funny zombie
+ }
+ 
++/*
++==================
++SV_KickMsg_f
++
++SUNNY City: kickmsg <client number> "<text>" - drop a client; he sees the text in the
++disconnect message, everyone else only "was disconnected". Quote the text (// starts a comment).
++==================
++*/
++void SV_DropClientMsg( client_t *drop, const char *reason, const char *clientmsg );
++static void SV_KickMsg_f( void ) {
++	client_t	*cl;
++	char		msg[MAX_STRING_CHARS];
++	char		*p;
++
++	if ( !com_sv_running->integer ) {
++		Com_Printf( "Server is not running.\n" );
++		return;
++	}
++	if ( Cmd_Argc() < 3 ) {
++		Com_Printf( "Usage: %s <client number> \"<message>\"\n", Cmd_Argv(0) );
++		return;
++	}
++	cl = SV_GetPlayerByNum();
++	if ( !cl ) {
++		return;
++	}
++	if ( cl->netchan.remoteAddress.type == NA_LOOPBACK ) {
++		Com_Printf( "Cannot kick host player\n" );
++		return;
++	}
++	Q_strncpyz( msg, Cmd_ArgsFrom( 2 ), sizeof( msg ) );
++	for ( p = msg; *p; p++ ) {
++		if ( *p == '"' ) {
++			*p = '\'';
++		}
++	}
++	SV_DropClientMsg( cl, "was disconnected", msg );
++	cl->lastPacketTime = svs.time;
++}
++
+ /*
+ ==================
+ SV_KickBots_f
+@@ -1533,6 +1573,7 @@ void SV_AddOperatorCommands( void ) {
+ 	Cmd_AddCommand ("kickall", SV_KickAll_f);
+ 	Cmd_AddCommand ("kicknum", SV_KickNum_f);
+ 	Cmd_AddCommand ("clientkick", SV_KickNum_f); // Legacy command
++	Cmd_AddCommand ("kickmsg", SV_KickMsg_f);	// SUNNY City
+ 	Cmd_AddCommand ("status", SV_Status_f);
+ 	Cmd_AddCommand ("serverinfo", SV_Serverinfo_f);
+ 	Cmd_AddCommand ("systeminfo", SV_Systeminfo_f);
+@@ -1578,6 +1619,7 @@ void SV_RemoveOperatorCommands( void ) {
+ 	Cmd_RemoveCommand ("kick");
+ 	Cmd_RemoveCommand ("kicknum");
+ 	Cmd_RemoveCommand ("clientkick");
++	Cmd_RemoveCommand ("kickmsg");
+ 	Cmd_RemoveCommand ("kickall");
+ 	Cmd_RemoveCommand ("kickbots");
+ 	Cmd_RemoveCommand ("banUser");
+diff --git a/code/server/sv_client.c b/code/server/sv_client.c
+index 85e5d034..147cee32 100644
+--- a/code/server/sv_client.c
++++ b/code/server/sv_client.c
+@@ -633,7 +633,13 @@ or unwillingly.  This is NOT called if the entire server is quiting
+ or crashing -- SV_FinalMessage() will handle that
+ =====================
+ */
++/* SUNNY City: kickmsg - the dropped client sees clientmsg, everyone else sees reason */
++void SV_DropClientMsg( client_t *drop, const char *reason, const char *clientmsg );
+ void SV_DropClient( client_t *drop, const char *reason ) {
++	SV_DropClientMsg( drop, reason, reason );
++}
++
++void SV_DropClientMsg( client_t *drop, const char *reason, const char *clientmsg ) {
+ 	int		i;
+ 	challenge_t	*challenge;
+ 	const qboolean isBot = drop->netchan.remoteAddress.type == NA_BOT;
+@@ -677,7 +683,7 @@ void SV_DropClient( client_t *drop, const char *reason ) {
+ 	VM_Call( gvm, GAME_CLIENT_DISCONNECT, drop - svs.clients );
+ 
+ 	// add the disconnect command
+-	SV_SendServerCommand( drop, "disconnect \"%s\"", reason);
++	SV_SendServerCommand( drop, "disconnect \"%s\"", clientmsg);
+ 
+ 	if ( isBot ) {
+ 		SV_BotFreeClient( drop - svs.clients );
+diff --git a/code/server/sv_init.c b/code/server/sv_init.c
+index 063b87c7..ce67f6f1 100644
+--- a/code/server/sv_init.c
++++ b/code/server/sv_init.c
+@@ -568,7 +568,7 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
+ 			Com_Printf( "WARNING: sv_pure set but no PK3 files loaded\n" );
+ 		}
+ 		p = FS_LoadedPakNames();
+-		Cvar_Set( "sv_pakNames", p );
++		Cvar_Set( "sv_pakNames", "" );  /* SUNNY City: names unused by clients, saves ~4.5 KB of gamestate */
+ 
+ 		// we need to touch the cgame and ui qvm because they could be in
+ 		// separate pk3 files and the client will need to download the pk3
