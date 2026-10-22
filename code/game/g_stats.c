@@ -79,6 +79,8 @@ void G_JSONExportPlayer(fileHandle_t f, gclient_t *cl) {
 	xfprintf(f, "{");
 	json_writestring(f, "name", cl->pers.netname);
 	xfprintf(f, ",");
+	json_writestring(f, "guid", cl->pers.guid);	// x-ratoa: names change, the GUID does not
+	xfprintf(f, ",");
 	json_writeint(f, "trackconsent", cl->pers.trackConsent == qtrue ? 1 : 0);
 	xfprintf(f, ",");
 	json_writeint(f, "team", cl->sess.sessionTeam);

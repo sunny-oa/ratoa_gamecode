@@ -1167,6 +1167,60 @@ void SendPendingPredictableEvents( playerState_t *ps ) {
 
 /*
 ==============
+G_CheckBadPhysics
+
+x-ratoa: a speed or position that is NaN, infinite or absurd (a broken jump pad, a bug)
+is reset here instead of being sent to the other players: their clients hang when they
+draw a player with a NaN speed.
+==============
+*/
+static qboolean G_FloatOk( float f, float limit ) {
+	union {
+		float			f;
+		unsigned int	i;
+	} u;
+
+	u.f = f;
+	if ( ( u.i & 0x7F800000 ) == 0x7F800000 ) {
+		return qfalse;		// NaN or infinite
+	}
+	return ( f < limit && f > -limit ) ? qtrue : qfalse;
+}
+
+static void G_CheckBadPhysics( gentity_t *ent ) {
+	gclient_t	*client = ent->client;
+	qboolean	badVel = qfalse, badOrg = qfalse;
+	int			i;
+	static int	nextLog = 0;
+
+	if ( !client ) {
+		return;
+	}
+	for ( i = 0; i < 3; i++ ) {
+		if ( !G_FloatOk( client->ps.velocity[i], 100000.0f ) ) {
+			badVel = qtrue;
+		}
+		if ( !G_FloatOk( client->ps.origin[i], 262144.0f ) ) {
+			badOrg = qtrue;
+		}
+	}
+	if ( !badVel && !badOrg ) {
+		return;
+	}
+	if ( level.time >= nextLog ) {		// at most once a second
+		nextLog = level.time + 1000;
+		G_LogPrintf( "BadPhysics: %i%s%s\n", (int)( ent - g_entities ),
+			badVel ? " velocity" : "", badOrg ? " origin" : "" );
+	}
+	VectorClear( client->ps.velocity );
+	if ( badOrg ) {
+		// back to the last position the server accepted
+		VectorCopy( ent->r.currentOrigin, client->ps.origin );
+	}
+}
+
+/*
+==============
 ClientThink
 
 This will be called once for each client frame, which will
@@ -1543,6 +1597,7 @@ void ClientThink_real( gentity_t *ent ) {
 		}
         #endif
 	Pmove (&pm);
+	G_CheckBadPhysics( ent );	// x-ratoa
 
 	// save results of pmove
 	if ( ent->client->ps.eventSequence != oldEventSequence ) {
@@ -1888,6 +1943,7 @@ void ClientEndFrame( gentity_t *ent ) {
 	ent->client->ps.stats[STAT_HEALTH] = ent->health;	// FIXME: get rid of ent->health...
 
 	G_SetClientSound (ent);
+	G_CheckBadPhysics( ent );	// x-ratoa
 
 //Unlagged: Always do the else clause
 	// set the latest infor

@@ -1093,6 +1093,45 @@ void G_admin_duration( int secs, char *duration, int dursize )
     Com_sprintf( duration, dursize, "%i seconds", secs );
 }
 
+/* x-ratoa: warn-ban fix - a ban IP matches the player's IP (port ignored) exactly, or as a
+   range when it ends in '.' (e.g. "1.2.3."). An empty ban IP (GUID-only ban) never matches:
+   strstr( ip, "" ) used to match everyone. */
+static qboolean G_admin_ban_ip_match( const char *ip, const char *banip )
+{
+  char addr[ 64 ];
+  char *p;
+  int len;
+
+  if( !banip[ 0 ] )
+    return qfalse;
+  Q_strncpyz( addr, ip, sizeof( addr ) );
+  if( addr[ 0 ] == '[' ) {
+    p = strchr( addr, ']' );
+    if( p ) p[ 1 ] = '\0';
+  } else {
+    p = strchr( addr, ':' );
+    if( p && !strchr( p + 1, ':' ) ) *p = '\0';   // ipv4:port; a bare IPv6 address has several colons
+  }
+  len = strlen( banip );
+  if( banip[ len - 1 ] == '.' )
+    return Q_strncmp( addr, banip, len ) == 0 ? qtrue : qfalse;
+  return Q_stricmp( addr, banip ) == 0 ? qtrue : qfalse;
+}
+
+/* x-ratoa: warn-ban fix - admin level for a GUID (0 if not an admin) */
+static int G_admin_level_for_guid( const char *guid )
+{
+  int i;
+
+  if( !guid[ 0 ] )
+    return 0;
+  for( i = 0; i < MAX_ADMIN_ADMINS && g_admin_admins[ i ]; i++ ) {
+    if( !Q_stricmp( g_admin_admins[ i ]->guid, guid ) )
+      return g_admin_admins[ i ]->level;
+  }
+  return 0;
+}
+
 qboolean G_admin_ban_check( char *userinfo, char *reason, int rlen )
 {
   char *guid, *ip;
@@ -1107,13 +1146,15 @@ qboolean G_admin_ban_check( char *userinfo, char *reason, int rlen )
   if( !*ip )
     return qfalse;
   guid = Info_ValueForKey( userinfo, "cl_guid" );
+  if( G_admin_level_for_guid( guid ) >= 3 )   // x-ratoa: admins are never locked out by a ban
+    return qfalse;
   for( i = 0; i < MAX_ADMIN_BANS && g_admin_bans[ i ]; i++ )
   {
     // 0 is for perm ban
     if( g_admin_bans[ i ]->expires != 0 &&
          ( g_admin_bans[ i ]->expires - t ) < 1 )
       continue;
-    if( strstr( ip, g_admin_bans[ i ]->ip ) )
+    if( G_admin_ban_ip_match( ip, g_admin_bans[ i ]->ip ) )
     {
       char duration[ 32 ];
       G_admin_duration( ( g_admin_bans[ i ]->expires - t ),
@@ -1121,8 +1162,7 @@ qboolean G_admin_ban_check( char *userinfo, char *reason, int rlen )
       Com_sprintf(
         reason,
         rlen,
-        "You have been banned by %s^7 reason: %s^7 expires: %s",
-        g_admin_bans[ i ]->banner,
+        "You have been banned by an admin^7 reason: %s^7 expires: %s",
         g_admin_bans[ i ]->reason,
         duration
       );
@@ -1137,8 +1177,7 @@ qboolean G_admin_ban_check( char *userinfo, char *reason, int rlen )
       Com_sprintf(
         reason,
         rlen,
-        "You have been banned by %s^7 reason: %s^7 expires: %s",
-        g_admin_bans[ i ]->banner,
+        "You have been banned by an admin^7 reason: %s^7 expires: %s",
         g_admin_bans[ i ]->reason,
         duration
       );
@@ -2506,10 +2545,9 @@ qboolean G_admin_unban( gentity_t *ent, int skiparg )
     return qfalse;
   }
   g_admin_bans[ bnum - 1 ]->expires = time;
-  AP( va( "print \"^3!unban: ^7ban #%d for %s^7 has been removed by %s\n\"",
+  AP( va( "print \"^3!unban: ^7ban #%d for %s^7 has been removed by an admin\n\"",	// x-ratoa: no admin name
           bnum,
-          g_admin_bans[ bnum - 1 ]->name,
-          ( ent ) ? ent->client->pers.netname : "console" ) );
+          g_admin_bans[ bnum - 1 ]->name ) );
   if( g_admin.string[ 0 ] )
     admin_writeconfig();
   return qtrue;
@@ -3555,12 +3593,25 @@ qboolean G_admin_admintest( gentity_t *ent, int skiparg )
       }
     }
   }
-  AP( va( "print \"^3!admintest: ^7%s^7 is a level %d admin %s%s^7%s\n\"",
-          ent->client->pers.netname,
-          l,
-          ( lname ) ? "(" : "",
-          ( lname ) ? g_admin_levels[ i ]->name : "",
-          ( lname ) ? ")" : "" ) );
+  {
+    // x-ratoa: private by default, "!admintest all" shows it to everyone
+    char msg[ MAX_STRING_CHARS ];
+    char arg[ 16 ];
+
+    Com_sprintf( msg, sizeof( msg ), "^3!admintest: ^7%s^7 is a level %d admin %s%s^7%s\n",
+      ent->client->pers.netname,
+      l,
+      ( lname ) ? "(" : "",
+      ( lname ) ? g_admin_levels[ i ]->name : "",
+      ( lname ) ? ")" : "" );
+    arg[ 0 ] = '\0';
+    if( G_SayArgc() > 1 + skiparg )
+      G_SayArgv( 1 + skiparg, arg, sizeof( arg ) );
+    if( !Q_stricmp( arg, "all" ) )
+      AP( va( "print \"%s\"", msg ) );
+    else
+      ADMP( msg );
+  }
   return qtrue;
 }
 
@@ -4398,7 +4449,7 @@ int G_admin_warn_check( gentity_t *ent )
 }
 
 
-qboolean G_admin_warn( gentity_t *ent, int skiparg )
+qboolean G_admin_warn( gentity_t *ent, int skiparg )	// x-ratoa: warn-ban fix
 {
     int pids[MAX_CLIENTS], found;
     int seconds;
@@ -4471,10 +4522,11 @@ qboolean G_admin_warn( gentity_t *ent, int skiparg )
         if( totalWarnings >= g_maxWarnings.integer )
         {
             //Give them The Boot till the Warning Expires
+            // x-ratoa: warn-ban fix - GUID only, so family/LAN on the same IP (and admins) are not hit
             admin_create_ban( ent,
             vic->client->pers.netname,
             vic->client->pers.guid,
-            vic->client->pers.ip,
+            vic->client->pers.guid[ 0 ] ? "" : vic->client->pers.ip,
             seconds,
             "Too Many Warnings" );
     
@@ -4483,10 +4535,10 @@ qboolean G_admin_warn( gentity_t *ent, int skiparg )
             
             trap_SendServerCommand( pids[ 0 ],
                 va( "disconnect \"You have been kicked.\n%s^7\nreason:\n%s\"",
-                ( ent ) ? va( "admin:\n%s", ent->client->pers.netname ) : "SERVER",
+                "admin",
                 "Too Many Warnings" ) );
 
-            trap_DropClient( pids[ 0 ], va( "has been kicked%s^7. reason: %s",
+            trap_DropClient( pids[ 0 ], va( "has been kicked by %s^7. reason: %s",
                 "Auto-Admin System",
                 "Too Many Warnings" ) );
             return qtrue;
@@ -4498,7 +4550,7 @@ qboolean G_admin_warn( gentity_t *ent, int skiparg )
             AP(va("chat \"^/warn: ^7%s ^7was warned\" -1", vic->client->pers.netname));
             //CenterPrint it to the Person Being Slapped
             CPx(pids[0], va("cp \"%s ^7warned you%s%s\"", 
-		        (ent?ent->client->pers.netname:"^3SERVER CONSOLE"),
+		        "An admin",
 		        (*reason) ? " because:\n" : "",
 		        (*reason) ? reason : ""));	
 	        return qtrue;
@@ -4509,7 +4561,7 @@ qboolean G_admin_warn( gentity_t *ent, int skiparg )
             AP(va("chat \"^/warn: ^7%s ^7was warned\" -1", vic->client->pers.netname));
             //CenterPrint it to the Person Being Slapped
             CPx(pids[0], va("cp \"%s ^7warned you%s%s\"", 
-		        (ent?ent->client->pers.netname:"^3SERVER CONSOLE"),
+		        "An admin",
 		        (*reason) ? " because:\n" : "",
 		        (*reason) ? reason : ""));	
 	        return qtrue;

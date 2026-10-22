@@ -73,7 +73,7 @@ t_mappage getMappage(int page, qboolean largepage, qboolean recommenedonly) {
         memset(buffer,0, MAX_MAPNAME_BUFFER);
 
 	//Check if there is a votemaps.cfg
-	trap_FS_FOpenFile(g_votemaps.string,&file,FS_READ);
+	file = 0; if (recommenedonly) trap_FS_FOpenFile(g_recommendedMapsFile.string,&file,FS_READ); if (!file) trap_FS_FOpenFile(g_votemaps.string,&file,FS_READ);
 	if (!file && recommenedonly) {
 		// if no votemaps.cfg and we only want recommened maps, try recommenedmaps.cfg
 		trap_FS_FOpenFile(g_recommendedMapsFile.string,&file,FS_READ);
@@ -189,6 +189,7 @@ void getCompleteMaplist(qboolean recommenedonly, int gametypebits_filter, int nu
 	char *token,*pointer;
 	char *buffer;
 	int nummaps, maplen;
+        char filtername[MAX_MAPNAME];
 
 	buffer = BG_Alloc(MAX_MAPNAME_BUFFER);
 
@@ -196,7 +197,7 @@ void getCompleteMaplist(qboolean recommenedonly, int gametypebits_filter, int nu
         memset(buffer,0,MAX_MAPNAME_BUFFER);
 
 	//Check if there is a votemaps.cfg
-	trap_FS_FOpenFile(g_votemaps.string,&file,FS_READ);
+	file = 0; if (recommenedonly) trap_FS_FOpenFile(g_recommendedMapsFile.string,&file,FS_READ); if (!file) trap_FS_FOpenFile(g_votemaps.string,&file,FS_READ);
 	if (!file && recommenedonly) {
 		// if no votemaps.cfg and we only want recommened maps, try recommenedmaps.cfg
 		trap_FS_FOpenFile(g_recommendedMapsFile.string,&file,FS_READ);
@@ -213,8 +214,9 @@ void getCompleteMaplist(qboolean recommenedonly, int gametypebits_filter, int nu
 		pointer = buffer;
 		token = COM_Parse(&pointer);
 		while (token && token[0] != 0 && out->num < MAX_MAPS) {
-			if (MapFilter(token, gametypebits_filter, numPlayers)) {
-				Q_strncpyz(out->mapname[out->num],token,MAX_MAPNAME);
+			Q_strncpyz(filtername, token, sizeof(filtername));
+                        if (MapFilter(filtername, gametypebits_filter, numPlayers)) {
+				Q_strncpyz(out->mapname[out->num],filtername,MAX_MAPNAME);
 				out->num++;
 			}
 			token = COM_Parse(&pointer);

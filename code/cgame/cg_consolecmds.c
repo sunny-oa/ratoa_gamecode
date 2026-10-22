@@ -361,15 +361,15 @@ static void CG_RatVersion_f( void ) {
 }
 
 static void CG_GrappleModeToggle_f( void ) {
-	trap_Cvar_Set("sg", cg_swingGrappleUserinfo.integer ? "0": "1");
+	trap_Cvar_Set("cg_swingGrapple", cg_swingGrappleUserinfo.integer ? "0": "1");
 }
 
 static void CG_GrappleModeClassic_f( void ) {
-	trap_Cvar_Set("sg", "0");
+	trap_Cvar_Set("cg_swingGrapple", "0");
 }
 
 static void CG_GrappleModeSwing_f( void ) {
-	trap_Cvar_Set("sg", "1");
+	trap_Cvar_Set("cg_swingGrapple", "1");
 }
 
 #ifdef MISSIONPACK

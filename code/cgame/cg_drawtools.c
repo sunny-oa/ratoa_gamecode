@@ -1014,6 +1014,10 @@ int UI_ProportionalStringWidth( const char* str ) {
 	s = str;
 	width = 0;
 	while ( *s ) {
+		if ( Q_IsColorString( s ) ) {
+			s += 2;
+			continue;
+		}
 		ch = *s & 127;
 		charWidth = propMap[ch][2];
 		if ( charWidth != -1 ) {
@@ -1026,6 +1030,9 @@ int UI_ProportionalStringWidth( const char* str ) {
 	width -= PROP_GAP_WIDTH;
 	return width;
 }
+
+/* x-ratoa: colour codes in proportional strings */
+static qboolean propShadowPass = qfalse;
 
 static void UI_DrawProportionalString2( int x, int y, const char* str, vec4_t color, float sizeScale, qhandle_t charset )
 {
@@ -1049,6 +1056,16 @@ static void UI_DrawProportionalString2( int x, int y, const char* str, vec4_t co
 	s = str;
 	while ( *s )
 	{
+		if ( Q_IsColorString( s ) ) {
+			if ( !propShadowPass ) {
+				vec4_t	ccolor;
+				memcpy( ccolor, g_color_table[ColorIndex( *( s + 1 ) )], sizeof( ccolor ) );
+				ccolor[3] = color[3];
+				trap_R_SetColor( ccolor );
+			}
+			s += 2;
+			continue;
+		}
 		ch = *s & 127;
 		if ( ch == ' ' ) {
 			aw = (float)PROP_SPACE_WIDTH * cgs.screenXScale * sizeScale;
@@ -1116,7 +1133,9 @@ void UI_DrawProportionalString( int x, int y, const char* str, int style, vec4_t
 	if ( style & UI_DROPSHADOW ) {
 		drawcolor[0] = drawcolor[1] = drawcolor[2] = 0;
 		drawcolor[3] = color[3];
+		propShadowPass = qtrue;
 		UI_DrawProportionalString2( x+2, y+2, str, drawcolor, sizeScale, cgs.media.charsetProp );
+		propShadowPass = qfalse;
 	}
 
 	if ( style & UI_INVERSE ) {

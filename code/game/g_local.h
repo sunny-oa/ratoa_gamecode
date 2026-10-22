@@ -459,6 +459,15 @@ typedef struct {
     int         floodTime;
     int         floodChatDemerits;
     int         floodChatTime;
+    int         lastScoreTime;          // x-ratoa: "score" request rate limit
+    int         chatRecentHash[3];      // x-ratoa chat rules
+    int         chatRecentTime[3];
+    int         chatStrikeCount;
+    int         chatStrikeTime;
+    int         chatPausedUntil;
+    int         chatNoticeTime;
+    int         nameRefusedTime;
+    int         nameRefusedPending;
  
 //Used To Track Name Changes
     int         nameChangeTime;
@@ -1558,6 +1567,8 @@ extern  vmCvar_t        g_nextmapVoteCmdEnabled;
 extern  vmCvar_t        g_nextmapVoteNumRecommended;
 extern  vmCvar_t        g_nextmapVoteNumGametype;
 extern  vmCvar_t        g_nextmapVoteTime;
+extern  vmCvar_t        g_intermissionMaxTime;
+extern  vmCvar_t        g_scoreMinInterval;
 extern	vmCvar_t	g_warmup;
 extern	vmCvar_t	g_doWarmup;
 extern	vmCvar_t	g_logIPs;
@@ -1736,6 +1747,8 @@ extern  vmCvar_t        g_overbounce;
 extern  vmCvar_t        g_passThroughInvisWalls;
 extern  vmCvar_t        g_ambientSound;
 extern  vmCvar_t        g_rocketSpeed;
+extern vmCvar_t g_emptyServerCmd;
+extern vmCvar_t g_rocketDirectDamage;
 extern  vmCvar_t        g_maxExtrapolatedFrames;
 extern  vmCvar_t        g_delagMissileMaxLatency;
 extern  vmCvar_t        g_delagMissileDebug;
@@ -1873,6 +1886,14 @@ extern  vmCvar_t    g_floodLimitUserinfo;
 extern  vmCvar_t    g_admin;
 extern  vmCvar_t    g_adminLog;
 extern  vmCvar_t    g_adminParseSay;
+extern  vmCvar_t    g_chatRepeatHide;
+extern  vmCvar_t    g_chatRepeatMinLen;
+extern  vmCvar_t    g_chatRepeatTime;
+extern  vmCvar_t    g_chatRepeatNotice;
+extern  vmCvar_t    g_chatPauseStrikes;
+extern  vmCvar_t    g_chatPauseTime;
+extern  vmCvar_t    g_chatHideCommands;
+extern  vmCvar_t    g_nameStrict;
 extern  vmCvar_t    g_adminNameProtect;
 extern  vmCvar_t    g_adminTempBan;
 extern  vmCvar_t    g_adminMaxBan;

@@ -152,6 +152,42 @@ void trigger_push_touch (gentity_t *self, gentity_t *other, trace_t *trace ) {
 
 /*
 =================
+G_PickJumpTarget
+
+x-ratoa: jump pad targets. Like G_PickTarget, but only targets above the pad count.
+Several entities can share a target name (odam: a target_location and a trigger_push
+brush whose origin is 0 0 0). A target below the pad gives sqrt(negative) = NaN: the
+player who touches the pad gets a NaN speed, flies out of the world, and every client
+that draws him hangs.
+=================
+*/
+#define JUMPPAD_MAXCHOICES	32
+static gentity_t *G_PickJumpTarget( char *targetname, vec3_t origin ) {
+	gentity_t	*ent = NULL;
+	gentity_t	*choice[JUMPPAD_MAXCHOICES];
+	int			num = 0, all = 0;
+
+	if ( !targetname ) {
+		return NULL;
+	}
+	while ( ( ent = G_Find( ent, FOFS( targetname ), targetname ) ) != NULL ) {
+		all++;
+		if ( ent->s.origin[2] - origin[2] > 0 && num < JUMPPAD_MAXCHOICES ) {
+			choice[num++] = ent;
+		}
+	}
+	if ( num < all ) {
+		G_Printf( "Jump pad at %s: %i of %i targets named '%s' are not above it, ignored\n",
+			vtos( origin ), all - num, all, targetname );
+	}
+	if ( !num ) {
+		return NULL;
+	}
+	return choice[rand() % num];
+}
+
+/*
+=================
 AimAtTarget
 
 Calculate origin2 so the target apogee will be hit
@@ -166,7 +202,7 @@ void AimAtTarget( gentity_t *self ) {
 	VectorAdd( self->r.absmin, self->r.absmax, origin );
 	VectorScale ( origin, 0.5, origin );
 
-	ent = G_PickTarget( self->target );
+	ent = G_PickJumpTarget( self->target, origin );
 	if ( !ent ) {
 		G_FreeEntity( self );
 		return;
@@ -179,7 +215,7 @@ void AimAtTarget( gentity_t *self ) {
 		gravity = g_gravity.value;
 	}
 	time = sqrt( height / ( .5 * gravity ) );
-	if ( !time ) {
+	if ( !( time > 0 ) ) {	// x-ratoa: also NaN
 		G_FreeEntity( self );
 		return;
 	}

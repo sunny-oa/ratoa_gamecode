@@ -560,6 +560,19 @@ float	AngleSubtract( float a1, float a2 ) {
 	float	a;
 
 	a = a1 - a2;
+	// x-ratoa: a NaN, infinite or huge angle (a player with a broken speed) must not
+	// loop forever; with the x86 JIT "NaN < -180" is true and the loop below never ends
+	{
+		union {
+			float			f;
+			unsigned int	i;
+		} u;
+
+		u.f = a;
+		if ( ( u.i & 0x7F800000 ) == 0x7F800000 || a > 36000.0f || a < -36000.0f ) {
+			return 0;
+		}
+	}
 	while ( a > 180 ) {
 		a -= 360;
 	}

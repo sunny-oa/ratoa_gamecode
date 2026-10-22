@@ -32,7 +32,7 @@ static int G_RatScoreboardIndicator( gclient_t *cl ) {
 		ind |= SCORE_RATINDICATOR_HASRAT;
 	}
 	if (cl->pers.registeredName) {
-		ind |= SCORE_RATINDICATOR_ISREGISTERED;
+		; /* x-ratoa: admin indicator hidden */
 	}
 	return ind;
 }
@@ -811,6 +811,15 @@ Request current scoreboard information
 ==================
 */
 void Cmd_Score_f( gentity_t *ent ) {
+	// x-ratoa: every request sends the whole scoreboard (up to 5 server commands),
+	// so a client spamming "score" could flood itself and the server's bandwidth.
+	// Normal clients ask once a second.
+	if ( g_scoreMinInterval.integer > 0 && ent->client->pers.lastScoreTime
+			&& level.time - ent->client->pers.lastScoreTime < g_scoreMinInterval.integer
+			&& level.time >= ent->client->pers.lastScoreTime ) {
+		return;
+	}
+	ent->client->pers.lastScoreTime = level.time ? level.time : 1;
 	if (trap_Cvar_VariableIntegerValue("sv_demoState") == 2) {
 		// don't send an additional score message while a demo is
 		// playing. This prevents messing up the original scoreboard,
@@ -2721,6 +2730,125 @@ G_Say
 ==================
 */
 
+/* x-ratoa: chat rules v2 */
+// What is said is never judged, only how: repeated lines, too many lines, and
+// lines that look like admin commands. A hidden line reaches only its writer;
+// during a pause nothing goes out and the writer is told how long it lasts.
+#define CHATHIDE_REPEAT		1
+#define CHATHIDE_COMMAND	2
+#define CHATHIDE_PAUSED		3
+static int chatHideReason = 0;
+
+// hash of the letters and digits of a line (case, colours, spaces, punctuation ignored)
+static int CR_Hash( const char *s, int *len ) {
+	unsigned	h = 0x811C9DC5;
+	int			n = 0;
+	int			c;
+
+	for ( ; *s; s++ ) {
+		c = *(const unsigned char *)s;
+		if ( c == Q_COLOR_ESCAPE && s[1] && s[1] != Q_COLOR_ESCAPE ) {
+			s++;
+			continue;
+		}
+		if ( c >= 'A' && c <= 'Z' ) {
+			c += 32;
+		}
+		if ( ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c >= 128 ) {
+			h ^= (unsigned)c;
+			h *= 16777619;
+			n++;
+		}
+	}
+	*len = n;
+	return (int)h;
+}
+
+// "!word", also after spaces, invisible bytes, colour codes and one / or backslash
+qboolean CR_LooksLikeCommand( const char *s ) {
+	const unsigned char *p = (const unsigned char *)s;
+
+	while ( *p ) {
+		if ( *p == Q_COLOR_ESCAPE && p[1] && p[1] != Q_COLOR_ESCAPE ) {
+			p += 2;
+			continue;
+		}
+		if ( *p <= ' ' || *p >= 128 ) {
+			p++;
+			continue;
+		}
+		break;
+	}
+	if ( *p == '/' || *p == '\\' ) {
+		p++;
+		while ( *p == ' ' ) {
+			p++;
+		}
+	}
+	return ( *p == '!' && ( ( p[1] >= 'a' && p[1] <= 'z' ) || ( p[1] >= 'A' && p[1] <= 'Z' ) ) ) ? qtrue : qfalse;
+}
+
+static void CR_Strike( gentity_t *ent ) {
+	gclient_t	*cl;
+
+	if ( !ent || !ent->client || g_chatPauseStrikes.integer <= 0 ) {
+		return;
+	}
+	cl = ent->client;
+	if ( level.time - cl->pers.chatStrikeTime > 120000 ) {
+		cl->pers.chatStrikeCount = 0;
+	}
+	cl->pers.chatStrikeTime = level.time;
+	cl->pers.chatStrikeCount++;
+	if ( cl->pers.chatStrikeCount >= g_chatPauseStrikes.integer && level.time >= cl->pers.chatPausedUntil ) {
+		cl->pers.chatPausedUntil = level.time + ( g_chatPauseTime.integer > 0 ? g_chatPauseTime.integer : 10 ) * 1000;
+		cl->pers.chatStrikeCount = 0;
+		G_LogPrintf( "ChatHidden: %i: too many messages, chat paused\n", (int)( ent - g_entities ) );
+		trap_SendServerCommand( ent - g_entities, va( "print \"^3Too many messages: your chat is paused for %d seconds.\n\"",
+			( cl->pers.chatPausedUntil - level.time + 999 ) / 1000 ) );
+	}
+}
+
+static int G_ChatRulesCheck( gentity_t *ent, gentity_t *target, const char *text ) {
+	gclient_t	*cl;
+	int			h, len, i, oldest;
+
+	if ( !ent || !ent->client || ( ent->r.svFlags & SVF_BOT ) || target == ent ) {
+		return 0;
+	}
+	cl = ent->client;
+	if ( g_chatHideCommands.integer && CR_LooksLikeCommand( text ) ) {
+		return CHATHIDE_COMMAND;
+	}
+	if ( level.time < cl->pers.chatPausedUntil ) {
+		return CHATHIDE_PAUSED;
+	}
+	if ( !g_chatRepeatHide.integer ) {
+		return 0;
+	}
+	h = CR_Hash( text, &len );
+	if ( len < g_chatRepeatMinLen.integer ) {
+		return 0;
+	}
+	for ( i = 0; i < 3; i++ ) {
+		if ( cl->pers.chatRecentTime[i] && cl->pers.chatRecentHash[i] == h
+				&& level.time - cl->pers.chatRecentTime[i] <= g_chatRepeatTime.integer * 1000 ) {
+			cl->pers.chatRecentTime[i] = level.time ? level.time : 1;	// stays hidden while he keeps repeating
+			CR_Strike( ent );
+			return CHATHIDE_REPEAT;
+		}
+	}
+	oldest = 0;
+	for ( i = 1; i < 3; i++ ) {
+		if ( cl->pers.chatRecentTime[i] < cl->pers.chatRecentTime[oldest] ) {
+			oldest = i;
+		}
+	}
+	cl->pers.chatRecentHash[oldest] = h;
+	cl->pers.chatRecentTime[oldest] = level.time ? level.time : 1;
+	return 0;
+}
+
 static void G_SayTo( gentity_t *ent, gentity_t *other, int mode, int color, const char *name, const char *message ) {
 	if (ent->client->sess.muted & CLMUTE_MUTED){
 		return;
@@ -2736,6 +2864,9 @@ static void G_SayTo( gentity_t *ent, gentity_t *other, int mode, int color, cons
 	}
 	if (ent->client->sess.muted & CLMUTE_SHADOWMUTED
 			&& other != ent) {
+		return;
+	}
+	if ( chatHideReason && other != ent ) {
 		return;
 	}
 	if ( other->client->pers.connected != CON_CONNECTED ) {
@@ -2840,6 +2971,7 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 	int		textSize = MAX_RAT_SAY_TEXT;
 	char		location[64];
 	int 		intendedMode = mode;
+	int		hideReason = 0;
 
 	if (!g_usesRatVM.integer && MAX_SAY_TEXT < MAX_RAT_SAY_TEXT) {
 		textSize = MAX_SAY_TEXT;
@@ -2873,6 +3005,7 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 	default:
 	case SAY_ALL:
 		if (G_FloodChatLimited(ent)) {
+			CR_Strike( ent );
 			return;
 		}
 		G_LogPrintf( "say: %s: %s\n", ent->client->pers.netname, chatText );
@@ -2894,6 +3027,7 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 		break;
 	case SAY_TELL:
 		if (G_FloodChatLimited(ent)) {
+			CR_Strike( ent );
 			return;
 		}
 
@@ -2913,8 +3047,26 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 		Q_strncpyz( text, chatText, textSize );
 	}
 
+	hideReason = G_ChatRulesCheck( ent, target, text );
+	if ( hideReason ) {
+		G_LogPrintf( "ChatHidden: %i: %s\n", (int)( ent - g_entities ),
+			hideReason == CHATHIDE_REPEAT ? "repeat" : hideReason == CHATHIDE_COMMAND ? "command" : "paused" );
+	}
+	if ( hideReason == CHATHIDE_PAUSED ) {
+		int secs = ( ent->client->pers.chatPausedUntil - level.time + 999 ) / 1000;
+		trap_SendServerCommand( ent - g_entities, va( "print \"^3Your chat is paused for %d more second%s.\n\"",
+			secs, secs == 1 ? "" : "s" ) );
+		return;
+	}
+	if ( hideReason == CHATHIDE_REPEAT && g_chatRepeatNotice.integer
+			&& level.time - ent->client->pers.chatNoticeTime > 10000 ) {
+		ent->client->pers.chatNoticeTime = level.time;
+		trap_SendServerCommand( ent - g_entities, "print \"^3You already said that, so it was not shown to others again.\n\"" );
+	}
+	chatHideReason = hideReason;
 	if ( target ) {
 		G_SayTo( ent, target, mode, color, name, text );
+		chatHideReason = 0;
 		return;
 	}
 
@@ -2928,10 +3080,14 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 		other = &g_entities[j];
 		G_SayTo( ent, other, mode, color, name, text );
 	}
+	chatHideReason = 0;
 	//KK-OAX Admin Command Check from Say/SayTeam line
-	if( g_adminParseSay.integer )
+	if( g_adminParseSay.integer && G_admin_cmd_check ( ent, qtrue ) )
 	{
-	    G_admin_cmd_check ( ent, qtrue );
+	    hideReason = 0;
+	}
+	if ( hideReason == CHATHIDE_COMMAND ) {
+	    trap_SendServerCommand( ent - g_entities, "print \"^3Lines that start with ! are not shown to other players.\n^3If it was a command, type it again without extra characters.\n\"" );
 	}
 }
 
@@ -2980,6 +3136,33 @@ static void Cmd_Say_f( gentity_t *ent ){
 
 /*
 ==================
+G_TellTarget
+
+x-ratoa: /tell and /vtell take a slot number or a part of a name.
+Before, atoi() turned every name into 0, so the message went to client 0.
+==================
+*/
+static int G_TellTarget( gentity_t *ent, const char *arg ) {
+	char	name[MAX_TOKEN_CHARS];
+	char	err[MAX_STRING_CHARS];
+	int		pids[MAX_CLIENTS];
+	int		found;
+
+	Q_strncpyz( name, arg, sizeof( name ) );
+	if ( !name[0] ) {
+		return -1;
+	}
+	found = G_ClientNumbersFromString( name, pids, MAX_CLIENTS );
+	if ( found != 1 ) {
+		G_MatchOnePlayer( pids, found, err, sizeof( err ) );
+		trap_SendServerCommand( ent - g_entities, va( "print \"tell: %s\n\"", err ) );
+		return -1;
+	}
+	return pids[0];
+}
+
+/*
+==================
 Cmd_Tell_f
 ==================
 */
@@ -2994,7 +3177,7 @@ static void Cmd_Tell_f( gentity_t *ent ) {
 	}
 
 	trap_Argv( 1, arg, sizeof( arg ) );
-	targetNum = atoi( arg );
+	targetNum = G_TellTarget( ent, arg );
 	if ( targetNum < 0 || targetNum >= level.maxclients ) {
 		return;
 	}
@@ -3144,7 +3327,7 @@ static void Cmd_VoiceTell_f( gentity_t *ent ) {
 	    voiceonly = qtrue;
         
 	trap_Argv( 1, arg, sizeof( arg ) );
-	targetNum = atoi( arg );
+	targetNum = G_TellTarget( ent, arg );
 	if ( targetNum < 0 || targetNum >= level.maxclients ) {
 		return;
 	}

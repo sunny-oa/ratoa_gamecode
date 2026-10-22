@@ -939,20 +939,19 @@ ClearRegisteredItems
 void ClearRegisteredItems( void ) {
 	memset( itemRegistered, 0, sizeof( itemRegistered ) );
 
-	if(g_instantgib.integer) {
-            if(g_instantgib.integer & 2)
-                RegisterItem( BG_FindItemForWeapon( WP_GAUNTLET ) );
-            //RegisterItem( BG_FindItemForWeapon( WP_MACHINEGUN ) );
-            RegisterItem( BG_FindItemForWeapon( WP_RAILGUN ) );
-	}
+        if(g_instantgib.integer || g_rockets.integer) {
+            // x-ratoa: combined weapon modes (instagib and/or rockets)
+            if(g_instantgib.integer) {
+                if(g_instantgib.integer & 2)
+                    RegisterItem( BG_FindItemForWeapon( WP_GAUNTLET ) );
+                RegisterItem( BG_FindItemForWeapon( WP_RAILGUN ) );
+            }
+            if(g_rockets.integer) {
+                RegisterItem( BG_FindItemForWeapon( WP_ROCKET_LAUNCHER ) );
+            }
+        }
         else
-	if(g_rockets.integer) {
-		//RegisterItem( BG_FindItemForWeapon( WP_GAUNTLET ) );
-		//RegisterItem( BG_FindItemForWeapon( WP_MACHINEGUN ) );
-		RegisterItem( BG_FindItemForWeapon( WP_ROCKET_LAUNCHER ) );
-	}
-	else
-	{
+        {
 		// players always start with the base weapon
 		RegisterItem( BG_FindItemForWeapon( WP_MACHINEGUN ) );
 		RegisterItem( BG_FindItemForWeapon( WP_GAUNTLET ) );

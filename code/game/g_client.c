@@ -1696,6 +1696,58 @@ static void ForceClientSkin( gclient_t *client, char *model, const char *skin ) 
 ClientCheckName
 ============
 */
+/* x-ratoa: chat rules v2 */
+// Names with hidden control characters or graphic/block characters are refused.
+// Allowed: printable ASCII (with colour codes) and UTF-8 Latin letters U+00C0-U+017F.
+qboolean G_NameHasForbiddenChars( const char *s ) {
+	const unsigned char *p = (const unsigned char *)s;
+	int cp;
+
+	while ( *p ) {
+		if ( *p < 32 || *p == 127 ) {
+			return qtrue;
+		}
+		if ( *p < 128 ) {
+			p++;
+			continue;
+		}
+		if ( *p >= 0xC3 && *p <= 0xC5 && p[1] >= 0x80 && p[1] <= 0xBF ) {
+			cp = ( ( p[0] & 0x1F ) << 6 ) | ( p[1] & 0x3F );
+			if ( cp >= 0xC0 && cp <= 0x17F && cp != 0xD7 && cp != 0xF7 ) {
+				p += 2;
+				continue;
+			}
+		}
+		return qtrue;
+	}
+	return qfalse;
+}
+
+static void G_NameRefusedNotice( gentity_t *ent, qboolean keptOld ) {
+	trap_SendServerCommand( ent - g_entities, keptOld
+		? "print \"^3Sorry, your new name has hidden or graphic characters that can't be used on this server,\n^3so you keep your current name. Please use normal letters, numbers and symbols.\n\""
+		: "print \"^3Sorry, your name has hidden or graphic characters that can't be used on this server,\n^3so the server gives you a name. Please use normal letters, numbers and symbols.\n\"" );
+}
+
+static qboolean G_NameRefused( gentity_t *ent, const char *raw, qboolean keepsOld ) {
+	gclient_t	*cl = ent->client;
+
+	if ( !g_nameStrict.integer || cl->pers.forceRename || ( ent->r.svFlags & SVF_BOT )
+			|| !G_NameHasForbiddenChars( raw ) ) {
+		return qfalse;
+	}
+	if ( !cl->pers.nameRefusedTime || level.time - cl->pers.nameRefusedTime > 10000 ) {
+		cl->pers.nameRefusedTime = level.time ? level.time : 1;
+		G_LogPrintf( "NameRefused: %i\n", (int)( ent - g_entities ) );
+		if ( cl->pers.connected == CON_CONNECTED ) {
+			G_NameRefusedNotice( ent, keepsOld );
+		} else {
+			cl->pers.nameRefusedPending = keepsOld ? 2 : 1;	// told at ClientBegin
+		}
+	}
+	return qtrue;
+}
+
 static void ClientCleanName(const char *in, char *out, int outSize, int clientNum)
 {
     int outpos = 0, colorlessLen = 0, spaces = 0, notblack=0;
@@ -2041,6 +2093,31 @@ The game can override any of the settings and call trap_SetUserinfo
 if desired.
 ============
 */
+/*
+G_PinClientGuid: the connect packet carries the server-unique (salted)
+cl_guid; some clients later resend an unsalted one that is identical on
+every server. Keep the connect-time value for the whole session and write
+it back into the stored userinfo, so map changes and all code see it.
+*/
+static void G_PinClientGuid( int clientNum ) {
+        gclient_t       *client = level.clients + clientNum;
+        char            userinfo[MAX_INFO_STRING];
+        char            *uiGuid;
+
+        if ( client->pers.connected == CON_DISCONNECTED || !client->pers.guid[0] ) {
+                return;
+        }
+        trap_GetUserinfo( clientNum, userinfo, sizeof( userinfo ) );
+        uiGuid = Info_ValueForKey( userinfo, "cl_guid" );
+        if ( !Q_stricmp( uiGuid, client->pers.guid ) ) {
+                return;
+        }
+        G_LogPrintf( "ClientGuidPin: %i kept %s (client sent %s)\n",
+                        clientNum, client->pers.guid, uiGuid );
+        Info_SetValueForKey( userinfo, "cl_guid", client->pers.guid );
+        trap_SetUserinfo( clientNum, userinfo );
+}
+
 void ClientUserinfoChanged( int clientNum ) {
 	gentity_t *ent;
 	int		teamTask, teamLeader, team, health;
@@ -2066,6 +2143,7 @@ void ClientUserinfoChanged( int clientNum ) {
 	G_LinkGameId(ent->gameId);
 #endif
 
+        G_PinClientGuid( clientNum );
 	trap_GetUserinfo( clientNum, userinfo, sizeof( userinfo ) );
 
 	// check for malformed or illegal info strings
@@ -2164,6 +2242,17 @@ void ClientUserinfoChanged( int clientNum ) {
 	Q_strncpyz ( oldname, client->pers.netname, sizeof( oldname ) );
 	s = Info_ValueForKey (userinfo, "name");
 	ClientCleanName( s, client->pers.netname, sizeof(client->pers.netname), clientNum );
+	if ( G_NameRefused( ent, s, ( *oldname && !G_IsUnnamedName( oldname ) ) ? qtrue : qfalse ) ) {
+		if ( *oldname && !G_IsUnnamedName( oldname ) ) {
+			// keep the current name, also in the userinfo the other players get
+			Q_strncpyz( client->pers.netname, oldname, sizeof( client->pers.netname ) );
+			Info_SetValueForKey( userinfo, "name", oldname );
+			trap_SetUserinfo( clientNum, userinfo );
+		} else {
+			// no name yet: UnnamedPlayer, renamed by the server as usual
+			Q_strncpyz( client->pers.netname, "UnnamedPlayer", sizeof( client->pers.netname ) );
+		}
+	}
 
     //KK-OAPub Added From Tremulous-Control Name Changes
     if( strcmp( oldname, client->pers.netname ) )
@@ -2440,7 +2529,7 @@ Sago: I am not happy with this exception
 	trap_SetConfigstring( CS_PLAYERS+clientNum, s );
 
 	// this is not the userinfo, more like the configstring actually
-	G_LogPrintf( "ClientUserinfoChanged: %i %s\\id\\%s", clientNum, s, Info_ValueForKey(userinfo, "cl_guid") );
+	G_LogPrintf( "ClientUserinfoChanged: %i %s\\id\\%s\n", clientNum, s, Info_ValueForKey(userinfo, "cl_guid") );
 	if (g_logIPs.integer && !(ent->r.svFlags & SVF_BOT)) {
 		G_LogPrintf("\\ip\\%s\n", Info_ValueForKey(userinfo, "ip"));
 	} else {
@@ -2453,6 +2542,7 @@ Sago: I am not happy with this exception
 
 void ClientUserinfoChangedLimited( int clientNum ) {
 	gentity_t *ent = g_entities + clientNum;
+        G_PinClientGuid( clientNum );
 	if (g_floodLimitUserinfo.integer 
 			&& ent->client->pers.connected == CON_CONNECTED 
 			&& G_FloodChatLimited(ent)) {
@@ -2461,6 +2551,57 @@ void ClientUserinfoChangedLimited( int clientNum ) {
 	ClientUserinfoChanged(clientNum);
 }
 
+
+/*
+===========
+G_OmegaGuid
+
+x-ratoa: OmegA shared GUID. The faulty OmegA client sends the same cl_guid
+for every player, so a second OmegA user was refused as "Duplicate GUID",
+and a GUID ban, playerstore or admin match would hit all of them at once.
+For that one GUID only, give the player a GUID of his own made from it and
+his IP (without port). It is written back into the userinfo, so the ban
+check, admin code and G_PinClientGuid all see the same value.
+===========
+*/
+#define OMEGA_SHARED_GUID "1FA0E33CC2933BE0D34CC8A2B9242F3B"
+static void G_OmegaGuid( int clientNum, gclient_t *client, char *userinfo ) {
+	static const char	hexd[] = "0123456789ABCDEF";
+	char				ip[ 64 ];
+	char				*p;
+	const char			*s;
+	unsigned			h;
+	int					k, n;
+
+	if ( Q_stricmp( client->pers.guid, OMEGA_SHARED_GUID ) ) {
+		return;
+	}
+	Q_strncpyz( ip, client->pers.ip, sizeof( ip ) );
+	if ( ip[0] == '[' ) {
+		p = strchr( ip, ']' );			// [ipv6]:port
+	} else {
+		p = strchr( ip, ':' );			// ipv4:port
+	}
+	if ( p ) {
+		*p = '\0';
+	}
+	for ( k = 0; k < 4; k++ ) {
+		h = 2166136261u ^ ( (unsigned)( k + 1 ) * 2654435769u );
+		for ( s = OMEGA_SHARED_GUID; *s; s++ ) {
+			h = ( h ^ (unsigned char)*s ) * 16777619u;
+		}
+		for ( s = ip; *s; s++ ) {
+			h = ( h ^ (unsigned char)*s ) * 16777619u;
+		}
+		for ( n = 0; n < 8; n++ ) {
+			client->pers.guid[ k * 8 + n ] = hexd[ ( h >> ( 28 - n * 4 ) ) & 15 ];
+		}
+	}
+	client->pers.guid[ 32 ] = '\0';
+	G_LogPrintf( "OmegaGuid: %i %s -> %s\n", clientNum, OMEGA_SHARED_GUID, client->pers.guid );
+	Info_SetValueForKey( userinfo, "cl_guid", client->pers.guid );
+	trap_SetUserinfo( clientNum, userinfo );
+}
 
 /*
 ===========
@@ -2509,8 +2650,9 @@ char *ClientConnect( int clientNum, qboolean firstTime, qboolean isBot ) {
  	// check to see if they are on the banned IP list
 	value = Info_ValueForKey (userinfo, "ip");
 	Q_strncpyz( client->pers.ip, value, sizeof( client->pers.ip ) );
+	G_OmegaGuid( clientNum, client, userinfo );	// x-ratoa: OmegA shared GUID -> own GUID
 	
-	if ( G_FilterPacket( value ) && !Q_stricmp(value,"localhost") ) {
+	if ( G_FilterPacket( value ) && Q_stricmp( value, "localhost" ) ) {	// x-ratoa: was !Q_stricmp, so g_banIPs/addip never matched
             G_Printf("Player with IP: %s is banned\n",value);
 		return "You are banned from this server.";
 	}
@@ -3098,6 +3240,10 @@ void ClientBegin( int clientNum ) {
 
         
 	G_LogPrintf( "ClientBegin: %i\n", clientNum );
+	if ( client->pers.nameRefusedPending ) {
+		G_NameRefusedNotice( ent, client->pers.nameRefusedPending == 2 ? qtrue : qfalse );
+		client->pers.nameRefusedPending = 0;
+	}
 
 	//Send domination point names:
 	if(g_gametype.integer == GT_DOMINATION) {
@@ -3602,23 +3748,25 @@ else
 	
 	//	ent->health = client->ps.stats[STAT_HEALTH] = 0;
 }
-	//Instantgib mode, replace weapons with rail (and maybe gauntlet)
-	if(g_instantgib.integer)
+	// x-ratoa: combined weapon modes (instagib and/or rockets)
+	if(g_instantgib.integer || g_rockets.integer)
 	{
-		client->ps.stats[STAT_WEAPONS] = ( 1 << WP_RAILGUN );
-		client->ps.ammo[WP_RAILGUN] = 999; //Don't display any ammo
-		if(g_instantgib.integer>1)
+		client->ps.stats[STAT_WEAPONS] = 0;
+		if(g_instantgib.integer)
 		{
-			 client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_GAUNTLET );
-	              	client->ps.ammo[WP_GAUNTLET] = -1;
+			client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_RAILGUN );
+			client->ps.ammo[WP_RAILGUN] = 999;
+			if(g_instantgib.integer>1)
+			{
+				client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_GAUNTLET );
+				client->ps.ammo[WP_GAUNTLET] = -1;
+			}
 		}
-	}
-
-	//nexuiz style rocket arena (rocket launcher only)
-	if(g_rockets.integer) 
-	{
-		client->ps.stats[STAT_WEAPONS] = ( 1 << WP_ROCKET_LAUNCHER );
-		client->ps.ammo[WP_ROCKET_LAUNCHER] = 999;
+		if(g_rockets.integer)
+		{
+			client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_ROCKET_LAUNCHER );
+			client->ps.ammo[WP_ROCKET_LAUNCHER] = 999;
+		}
 	}
 	if (g_grapple.integer) {
 		client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_GRAPPLING_HOOK );
@@ -3903,6 +4051,21 @@ void ClientDisconnect( int clientNum ) {
 	G_CheckClan(oldTeam);
 
 	G_UnmuteClientNum(clientNum);
+        // x-ratoa: when the last human player leaves, run g_emptyServerCmd
+        // (used to switch the server back to its default game mode)
+        if ( !( ent->r.svFlags & SVF_BOT ) && g_emptyServerCmd.string[0] ) {
+                int j, humans = 0;
+                for ( j = 0; j < level.maxclients; j++ ) {
+                        if ( j != clientNum && level.clients[j].pers.connected != CON_DISCONNECTED
+                                        && !( g_entities[j].r.svFlags & SVF_BOT ) ) {
+                                humans++;
+                        }
+                }
+                if ( humans == 0 ) {
+                        G_LogPrintf( "EmptyServer: last human left, running g_emptyServerCmd\n" );
+                        trap_SendConsoleCommand( EXEC_APPEND, va( "%s\n", g_emptyServerCmd.string ) );
+                }
+        }
 }
 
 int QDECL SortWPDamages( const void *a, const void *b ) {

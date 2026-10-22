@@ -237,6 +237,8 @@ vmCvar_t        g_nextmapVoteCmdEnabled;
 vmCvar_t        g_nextmapVoteNumRecommended;
 vmCvar_t        g_nextmapVoteNumGametype;
 vmCvar_t        g_nextmapVoteTime;
+vmCvar_t        g_intermissionMaxTime;
+vmCvar_t        g_scoreMinInterval;
 
 vmCvar_t        g_humanplayers;
 
@@ -273,6 +275,8 @@ vmCvar_t        g_bobup;
 vmCvar_t        g_passThroughInvisWalls;
 vmCvar_t        g_ambientSound; 
 vmCvar_t        g_rocketSpeed; 
+vmCvar_t        g_emptyServerCmd;
+vmCvar_t        g_rocketDirectDamage;
 vmCvar_t        g_maxExtrapolatedFrames; 
 vmCvar_t        g_delagMissileMaxLatency; 
 vmCvar_t        g_delagMissileDebug; 
@@ -410,6 +414,14 @@ vmCvar_t        g_floodLimitUserinfo;
 vmCvar_t        g_admin;
 vmCvar_t        g_adminLog;
 vmCvar_t        g_adminParseSay;
+vmCvar_t        g_chatRepeatHide;
+vmCvar_t        g_chatRepeatMinLen;
+vmCvar_t        g_chatRepeatTime;
+vmCvar_t        g_chatRepeatNotice;
+vmCvar_t        g_chatPauseStrikes;
+vmCvar_t        g_chatPauseTime;
+vmCvar_t        g_chatHideCommands;
+vmCvar_t        g_nameStrict;
 vmCvar_t        g_adminNameProtect;
 vmCvar_t        g_adminTempBan;
 vmCvar_t        g_adminMaxBan;
@@ -556,6 +568,8 @@ static cvarTable_t		gameCvarTable[] = {
         { &g_nextmapVoteNumRecommended, "g_nextmapVoteNumRecommended", "4", CVAR_ARCHIVE, 0, qfalse },
         { &g_nextmapVoteNumGametype, "g_nextmapVoteNumGametype", "6", CVAR_ARCHIVE, 0, qfalse },
         { &g_nextmapVoteTime, "g_nextmapVoteTime", "10", CVAR_ARCHIVE, 0, qfalse },
+        { &g_intermissionMaxTime, "g_intermissionMaxTime", "60", CVAR_ARCHIVE, 0, qfalse },
+        { &g_scoreMinInterval, "g_scoreMinInterval", "500", CVAR_ARCHIVE, 0, qfalse },
         
         { &g_recommendedMapsFile, "g_recommendedMapsFile", "recommendedmaps.cfg", 0, 0, qfalse },
 
@@ -605,6 +619,8 @@ static cvarTable_t		gameCvarTable[] = {
 //unlagged - server options
         { &g_ambientSound, "g_ambientSound", "1", CVAR_ARCHIVE, 0, qfalse },
         { &g_rocketSpeed, "g_rocketSpeed", "1000", CVAR_ARCHIVE | CVAR_SERVERINFO, 0, qtrue },
+        { &g_emptyServerCmd, "g_emptyServerCmd", "", CVAR_ARCHIVE, 0, qfalse },
+        { &g_rocketDirectDamage, "g_rocketDirectDamage", "100", CVAR_ARCHIVE | CVAR_SERVERINFO, 0, qtrue },
 	// TODO: CVAR_ARCHIVE
         { &g_maxExtrapolatedFrames, "g_maxExtrapolatedFrames", "2", 0 , 0, qfalse },
 
@@ -864,6 +880,14 @@ static cvarTable_t		gameCvarTable[] = {
         { &g_admin, "g_admin", "admin.dat", CVAR_ARCHIVE, 0, qfalse  },
         { &g_adminLog, "g_adminLog", "admin.log", CVAR_ARCHIVE, 0, qfalse  },
         { &g_adminParseSay, "g_adminParseSay", "1", CVAR_ARCHIVE, 0, qfalse  },
+        { &g_chatRepeatHide, "g_chatRepeatHide", "1", 0, 0, qfalse  },
+        { &g_chatRepeatMinLen, "g_chatRepeatMinLen", "10", 0, 0, qfalse  },
+        { &g_chatRepeatTime, "g_chatRepeatTime", "120", 0, 0, qfalse  },
+        { &g_chatRepeatNotice, "g_chatRepeatNotice", "1", 0, 0, qfalse  },
+        { &g_chatPauseStrikes, "g_chatPauseStrikes", "5", 0, 0, qfalse  },
+        { &g_chatPauseTime, "g_chatPauseTime", "10", 0, 0, qfalse  },
+        { &g_chatHideCommands, "g_chatHideCommands", "1", 0, 0, qfalse  },
+        { &g_nameStrict, "g_nameStrict", "1", 0, 0, qfalse  },
         { &g_adminNameProtect, "g_adminNameProtect", "1", CVAR_ARCHIVE, 0, qfalse  },
         { &g_adminTempBan, "g_adminTempBan", "2m", CVAR_ARCHIVE, 0, qfalse  },
         { &g_adminMaxBan, "g_adminMaxBan", "2w", CVAR_ARCHIVE, 0, qfalse  },
@@ -3995,6 +4019,7 @@ void CheckIntermissionExit( void ) {
 			return;
 		}
 		ExitLevel();
+		return;	// x-ratoa: was missing, the code below ran on the exited level
 	}
 
 	// see which players are ready
@@ -4008,6 +4033,10 @@ void CheckIntermissionExit( void ) {
 			continue;
 		}
 		if ( g_entities[i].r.svFlags & SVF_BOT ) {
+			continue;
+		}
+		// x-ratoa: spectators don't hold up the map change
+		if ( cl->sess.sessionTeam == TEAM_SPECTATOR ) {
 			continue;
 		}
 
@@ -4034,6 +4063,17 @@ void CheckIntermissionExit( void ) {
 
 	// never exit in less than five seconds
 	if ( level.time < level.intermissiontime + 5000 ) {
+		return;
+	}
+
+	// x-ratoa: never wait longer than g_intermissionMaxTime seconds, even if
+	// nobody presses ready (AFK players used to keep the server here forever)
+	if ( g_intermissionMaxTime.integer > 0
+			&& level.time >= level.intermissiontime + g_intermissionMaxTime.integer * 1000 ) {
+		if (!CheckNextmapVote()) {
+			return;
+		}
+		ExitLevel();
 		return;
 	}
 
