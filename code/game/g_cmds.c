@@ -3063,6 +3063,10 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 		ent->client->pers.chatNoticeTime = level.time;
 		trap_SendServerCommand( ent - g_entities, "print \"^3You already said that, so it was not shown to others again.\n\"" );
 	}
+	// x-ratoa: chat censor (off by default); the log above keeps the original line
+	if ( g_chatCensor.integer && !( ent->r.svFlags & SVF_BOT ) && G_CensorChat( text, textSize ) ) {
+		G_LogPrintf( "ChatCensored: %i\n", (int)( ent - g_entities ) );
+	}
 	chatHideReason = hideReason;
 	if ( target ) {
 		G_SayTo( ent, target, mode, color, name, text );

@@ -1145,6 +1145,20 @@ void UI_Init( void ) {
 
 	uis.activemenu = NULL;
 	uis.menusp     = 0;
+
+	// x-ratoa: offhand grapple on the right mouse button - once, and only if that button is free
+	if ( !trap_Cvar_VariableValue( "cg_hookBindDone" ) ) {
+		char	b[64];
+
+		trap_Key_GetBindingBuf( K_MOUSE2, b, sizeof( b ) );
+		if ( !b[0] ) {
+			trap_Cmd_ExecuteText( EXEC_APPEND, "bind mouse2 +button14\n" );
+			trap_Print( "^3Offhand grapple is now on the right mouse button (bind mouse2 +button14).\n" );
+		} else {
+			trap_Print( "^3Offhand grapple: \\bind <key> +hook  (your right mouse button is already in use).\n" );
+		}
+		trap_Cmd_ExecuteText( EXEC_APPEND, "seta cg_hookBindDone 1\n" );
+	}
 }
 
 /*

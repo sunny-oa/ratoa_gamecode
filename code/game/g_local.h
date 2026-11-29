@@ -635,6 +635,7 @@ struct gclient_s {
 	int			lastKillTime;		// for multiple kill rewards
 
 	qboolean	fireHeld;			// used for hook
+	qboolean	offhandHookHeld;	// x-ratoa: offhand grapple button is down
 	gentity_t	*hook;				// grapple hook if out
 
 	int			switchTeamTime;		// time the player switched teams
@@ -1138,6 +1139,7 @@ gentity_t *fire_grenade (gentity_t *self, vec3_t start, vec3_t aimdir);
 gentity_t *fire_rocket (gentity_t *self, vec3_t start, vec3_t dir);
 gentity_t *fire_bfg (gentity_t *self, vec3_t start, vec3_t dir);
 gentity_t *fire_grapple (gentity_t *self, vec3_t start, vec3_t dir);
+void CalcMuzzlePointOrigin ( gentity_t *ent, vec3_t origin, vec3_t forward, vec3_t right, vec3_t up, vec3_t muzzlePoint );
 gentity_t *fire_nail( gentity_t *self, vec3_t start, vec3_t forward, vec3_t right, vec3_t up, int *seed );
 gentity_t *fire_prox( gentity_t *self, vec3_t start, vec3_t aimdir );
 
@@ -1894,6 +1896,9 @@ extern  vmCvar_t    g_chatPauseStrikes;
 extern  vmCvar_t    g_chatPauseTime;
 extern  vmCvar_t    g_chatHideCommands;
 extern  vmCvar_t    g_nameStrict;
+extern  vmCvar_t    g_offhandGrapple;
+extern  vmCvar_t    g_chatCensor;
+qboolean G_CensorChat( char *text, int size );
 extern  vmCvar_t    g_adminNameProtect;
 extern  vmCvar_t    g_adminTempBan;
 extern  vmCvar_t    g_adminMaxBan;

@@ -422,6 +422,8 @@ vmCvar_t        g_chatPauseStrikes;
 vmCvar_t        g_chatPauseTime;
 vmCvar_t        g_chatHideCommands;
 vmCvar_t        g_nameStrict;
+vmCvar_t        g_offhandGrapple;
+vmCvar_t        g_chatCensor;
 vmCvar_t        g_adminNameProtect;
 vmCvar_t        g_adminTempBan;
 vmCvar_t        g_adminMaxBan;
@@ -888,6 +890,8 @@ static cvarTable_t		gameCvarTable[] = {
         { &g_chatPauseTime, "g_chatPauseTime", "10", 0, 0, qfalse  },
         { &g_chatHideCommands, "g_chatHideCommands", "1", 0, 0, qfalse  },
         { &g_nameStrict, "g_nameStrict", "1", 0, 0, qfalse  },
+        { &g_offhandGrapple, "g_offhandGrapple", "1", CVAR_ARCHIVE, 0, qfalse  },
+        { &g_chatCensor, "g_chatCensor", "0", CVAR_ARCHIVE, 0, qfalse  },
         { &g_adminNameProtect, "g_adminNameProtect", "1", CVAR_ARCHIVE, 0, qfalse  },
         { &g_adminTempBan, "g_adminTempBan", "2m", CVAR_ARCHIVE, 0, qfalse  },
         { &g_adminMaxBan, "g_adminMaxBan", "2w", CVAR_ARCHIVE, 0, qfalse  },

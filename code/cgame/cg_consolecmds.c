@@ -671,6 +671,14 @@ void CG_PingLocationUp_f( void ) {
 	trap_SendConsoleCommand("-button12\n");
 }
 
+/* x-ratoa: offhand grapple */
+void CG_HookDown_f( void ) {
+	trap_SendConsoleCommand("+button14\n");
+}
+void CG_HookUp_f( void ) {
+	trap_SendConsoleCommand("-button14\n");
+}
+
 void CG_PingLocationWarnDown_f( void ) { 
 	trap_SendConsoleCommand("+button13\n");
 }
@@ -757,6 +765,8 @@ static consoleCommand_t	commands[] = {
 	{ "-ping", CG_PingLocationUp_f },
 	{ "+pingWarn", CG_PingLocationWarnDown_f },
 	{ "-pingWarn", CG_PingLocationWarnUp_f },
+	{ "+hook", CG_HookDown_f },
+	{ "-hook", CG_HookUp_f },
 	{ "sizeup", CG_SizeUp_f },
 	{ "sizedown", CG_SizeDown_f },
 	{ "weapnext", CG_NextWeapon_f },

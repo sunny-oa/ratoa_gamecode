@@ -1723,7 +1723,349 @@ qboolean G_NameHasForbiddenChars( const char *s ) {
 	return qfalse;
 }
 
-static void G_NameRefusedNotice( gentity_t *ent, qboolean keptOld ) {
+/* x-ratoa: offensive names */
+// Player names (never chat) against three word lists in the game folder - see badnames-patch.py.
+qboolean G_ReadNameFile( char *fname, char *buffer, int size );
+#define BN_FILESIZE	( 16 * 1024 )
+static char	bnA[BN_FILESIZE];
+static char	bnB[BN_FILESIZE];
+static char	bnAllow[BN_FILESIZE];
+static int	bnLoadedAt = -1;
+
+static void BN_Load( void ) {
+	if ( bnLoadedAt >= 0 && level.time >= bnLoadedAt && level.time - bnLoadedAt < 60000 ) {
+		return;
+	}
+	bnLoadedAt = level.time;
+	if ( !G_ReadNameFile( "badnames-a.txt", bnA, BN_FILESIZE ) ) {
+		bnA[0] = '\0';
+	}
+	if ( !G_ReadNameFile( "badnames-b.txt", bnB, BN_FILESIZE ) ) {
+		bnB[0] = '\0';
+	}
+	if ( !G_ReadNameFile( "badnames-allow.txt", bnAllow, BN_FILESIZE ) ) {
+		bnAllow[0] = '\0';
+	}
+}
+
+// letters and look-alikes -> lower case letter, everything else -> 0
+static int BN_Map( int c ) {
+	if ( c >= 'A' && c <= 'Z' ) {
+		return c + 32;
+	}
+	if ( c >= 'a' && c <= 'z' ) {
+		return c;
+	}
+	switch ( c ) {
+	case '0': return 'o';
+	case '1': case '!': case '|': return 'i';
+	case '3': return 'e';
+	case '4': case '@': return 'a';
+	case '5': case '$': return 's';
+	case '7': case '+': return 't';
+	case '8': return 'b';
+	case '9': return 'g';
+	}
+	return 0;
+}
+
+// sq = the letters joined together, sp = the letters with one space between words
+static void BN_Norm( const char *in, char *sq, char *sp, int size ) {
+	int	a = 0, b = 0, c;
+
+	for ( ; *in; in++ ) {
+		if ( *in == Q_COLOR_ESCAPE && in[1] && in[1] != Q_COLOR_ESCAPE ) {
+			in++;
+			continue;
+		}
+		c = BN_Map( *(const unsigned char *)in );
+		if ( c ) {
+			if ( a < size - 1 ) {
+				sq[a++] = c;
+			}
+			if ( b < size - 1 ) {
+				sp[b++] = c;
+			}
+		} else if ( b > 0 && sp[b - 1] != ' ' && b < size - 1 ) {
+			sp[b++] = ' ';
+		}
+	}
+	sq[a] = '\0';
+	sp[b] = '\0';
+}
+
+// "fuuuck" -> "fuck"
+static void BN_Collapse( const char *in, char *out, int size ) {
+	int n = 0;
+
+	for ( ; *in && n < size - 1; in++ ) {
+		if ( n == 0 || out[n - 1] != *in ) {
+			out[n++] = *in;
+		}
+	}
+	out[n] = '\0';
+}
+
+// next word of a list (lower case letters only, # = comment); returns the rest or NULL
+static const char *BN_Word( const char *p, char *word, int size ) {
+	int n;
+
+	while ( *p ) {
+		n = 0;
+		while ( *p && *p != '\n' ) {
+			if ( *p == '#' ) {
+				while ( *p && *p != '\n' ) {
+					p++;
+				}
+				break;
+			}
+			if ( *p >= 'a' && *p <= 'z' && n < size - 1 ) {
+				word[n++] = *p;
+			} else if ( *p >= 'A' && *p <= 'Z' && n < size - 1 ) {
+				word[n++] = *p + 32;
+			}
+			p++;
+		}
+		if ( *p == '\n' ) {
+			p++;
+		}
+		word[n] = '\0';
+		if ( n >= 2 ) {
+			return p;
+		}
+	}
+	return NULL;
+}
+
+static qboolean BN_IsOffensive( const char *raw, char *hit, int hitSize ) {
+	char		sq[256], sp[256], sqc[256], w[64], wc[64], tok[64], tokc[64];
+	const char	*p, *t;
+	char		*s;
+	int			i, n;
+
+	BN_Load();
+	if ( !bnA[0] && !bnB[0] ) {
+		return qfalse;
+	}
+	BN_Norm( raw, sq, sp, sizeof( sq ) );
+	// ordinary words that contain a level-A word are taken out first
+	for ( p = bnAllow; ( p = BN_Word( p, w, sizeof( w ) ) ) != NULL; ) {
+		while ( ( s = strstr( sq, w ) ) != NULL ) {
+			for ( i = 0; w[i]; i++ ) {
+				s[i] = '-';
+			}
+		}
+	}
+	BN_Collapse( sq, sqc, sizeof( sqc ) );
+	// level A: anywhere in the name
+	for ( p = bnA; ( p = BN_Word( p, w, sizeof( w ) ) ) != NULL; ) {
+		BN_Collapse( w, wc, sizeof( wc ) );
+		if ( strstr( sq, w ) || ( strlen( wc ) >= 4 && strstr( sqc, wc ) ) ) {
+			Q_strncpyz( hit, w, hitSize );
+			return qtrue;
+		}
+	}
+	// level B: a separate word of the name
+	for ( t = sp; *t; ) {
+		while ( *t == ' ' ) {
+			t++;
+		}
+		n = 0;
+		while ( *t && *t != ' ' ) {
+			if ( n < (int)sizeof( tok ) - 1 ) {
+				tok[n++] = *t;
+			}
+			t++;
+		}
+		tok[n] = '\0';
+		if ( !n ) {
+			break;
+		}
+		BN_Collapse( tok, tokc, sizeof( tokc ) );
+		for ( p = bnB; ( p = BN_Word( p, w, sizeof( w ) ) ) != NULL; ) {
+			BN_Collapse( w, wc, sizeof( wc ) );
+			if ( !strcmp( tok, w ) || ( !strcmp( w, wc ) && strlen( w ) >= 3 && !strcmp( tokc, w ) ) ) {
+				Q_strncpyz( hit, w, hitSize );
+				return qtrue;
+			}
+		}
+	}
+	return qfalse;
+}
+
+/* x-ratoa: chat censor (g_chatCensor 1, off by default)
+ * Words from chatcensor.txt in the game folder are replaced with ***, the rest of the line stays.
+ * List: one word per line, # = comment; "word" = a whole word (look-alike letters and repeated
+ * letters count: "f4gg0t", "faaag"), "*word" = also inside a longer word. Read again every minute. */
+#define CC_FILESIZE	( 16 * 1024 )
+static char	ccList[CC_FILESIZE];
+static int	ccLoadedAt = -1;
+
+static void CC_Load( void ) {
+	if ( ccLoadedAt >= 0 && level.time >= ccLoadedAt && level.time - ccLoadedAt < 60000 ) {
+		return;
+	}
+	ccLoadedAt = level.time;
+	if ( !G_ReadNameFile( "chatcensor.txt", ccList, CC_FILESIZE ) ) {
+		ccList[0] = '\0';
+	}
+}
+
+// next list entry: lower case letters, *any = leading '*'; returns the rest or NULL
+static const char *CC_Entry( const char *p, char *word, int size, qboolean *any ) {
+	int n;
+
+	while ( *p ) {
+		n = 0;
+		*any = qfalse;
+		while ( *p == ' ' || *p == '\t' ) {
+			p++;
+		}
+		if ( *p == '*' ) {
+			*any = qtrue;
+			p++;
+		}
+		while ( *p && *p != '\n' ) {
+			if ( *p == '#' ) {
+				while ( *p && *p != '\n' ) {
+					p++;
+				}
+				break;
+			}
+			if ( *p >= 'a' && *p <= 'z' && n < size - 1 ) {
+				word[n++] = *p;
+			} else if ( *p >= 'A' && *p <= 'Z' && n < size - 1 ) {
+				word[n++] = *p + 32;
+			}
+			p++;
+		}
+		if ( *p == '\n' ) {
+			p++;
+		}
+		word[n] = '\0';
+		if ( n >= 3 ) {
+			return p;
+		}
+	}
+	return NULL;
+}
+
+static qboolean CC_Hit( const char *w ) {
+	char		e[64], ec[64], wc[64];
+	const char	*p;
+	qboolean	any;
+
+	BN_Collapse( w, wc, sizeof( wc ) );
+	for ( p = ccList; ( p = CC_Entry( p, e, sizeof( e ), &any ) ) != NULL; ) {
+		BN_Collapse( e, ec, sizeof( ec ) );
+		if ( any ) {
+			if ( strstr( w, e ) || ( strlen( ec ) >= 4 && strstr( wc, ec ) ) ) {
+				return qtrue;
+			}
+		} else {
+			int ln = strlen( e );
+			if ( !strcmp( w, e ) || !strcmp( wc, ec )
+					|| ( !Q_strncmp( w, e, ln ) && ( !strcmp( w + ln, "s" ) || !strcmp( w + ln, "es" ) ) ) ) {
+				return qtrue;	// the word, or its plural
+			}
+		}
+	}
+	return qfalse;
+}
+
+// returns qtrue if something was replaced
+qboolean G_CensorChat( char *text, int size ) {
+	char		out[MAX_RAT_SAY_TEXT], w[64];
+	const char	*s, *start;
+	int			o = 0, n, c;
+	qboolean	changed = qfalse;
+
+	CC_Load();
+	if ( !ccList[0] ) {
+		return qfalse;
+	}
+	if ( size > (int)sizeof( out ) ) {
+		size = sizeof( out );
+	}
+	for ( s = text; *s && o < size - 1; ) {
+		if ( *s == Q_COLOR_ESCAPE && s[1] && s[1] != Q_COLOR_ESCAPE ) {
+			out[o++] = *s++;
+			if ( o < size - 1 ) {
+				out[o++] = *s;
+			}
+			s++;
+			continue;
+		}
+		if ( !BN_Map( *(const unsigned char *)s ) ) {
+			out[o++] = *s++;
+			continue;
+		}
+		// one word: letters and look-alikes (colour codes inside are skipped). Look-alikes at the
+		// start or end (like "!!" or "1") are punctuation, not letters, so they stay as they are.
+		{
+			const char	*pos[64];
+			qboolean	real[64];
+			int			first = -1, last = -1, i;
+
+			start = s;
+			n = 0;
+			while ( *s ) {
+				if ( *s == Q_COLOR_ESCAPE && s[1] && s[1] != Q_COLOR_ESCAPE ) {
+					s += 2;
+					continue;
+				}
+				c = BN_Map( *(const unsigned char *)s );
+				if ( !c ) {
+					break;
+				}
+				if ( n < (int)sizeof( w ) - 1 ) {
+					pos[n] = s;
+					real[n] = ( ( *s >= 'a' && *s <= 'z' ) || ( *s >= 'A' && *s <= 'Z' ) );
+					if ( real[n] ) {
+						if ( first < 0 ) {
+							first = n;
+						}
+						last = n;
+					}
+					w[n++] = c;
+				}
+				s++;
+			}
+			w[n] = '\0';
+			if ( first >= 0 && last - first + 1 >= 3 ) {
+				w[last + 1] = '\0';
+				if ( CC_Hit( w + first ) ) {
+					const char *r = "***";
+					while ( start < pos[first] && o < size - 1 ) {
+						out[o++] = *start++;
+					}
+					while ( *r && o < size - 1 ) {
+						out[o++] = *r++;
+					}
+					start = ( last + 1 < n ) ? pos[last + 1] : s;
+					changed = qtrue;
+				}
+			}
+			while ( start < s && o < size - 1 ) {
+				out[o++] = *start++;
+			}
+			(void)i;
+		}
+	}
+	out[o] = '\0';
+	if ( changed ) {
+		Q_strncpyz( text, out, size );
+	}
+	return changed;
+}
+
+static void G_NameRefusedNotice( gentity_t *ent, qboolean keptOld, int kind ) {
+	if ( kind == 2 ) {
+		trap_SendServerCommand( ent - g_entities, keptOld
+			? "print \"^3Sorry, that name is not allowed on this server, so you keep your current name.\n^3Please choose another one.\n\""
+			: "print \"^3Sorry, your name is not allowed on this server, so the server gives you a name.\n^3You can choose another one with /name.\n\"" );
+		return;
+	}
 	trap_SendServerCommand( ent - g_entities, keptOld
 		? "print \"^3Sorry, your new name has hidden or graphic characters that can't be used on this server,\n^3so you keep your current name. Please use normal letters, numbers and symbols.\n\""
 		: "print \"^3Sorry, your name has hidden or graphic characters that can't be used on this server,\n^3so the server gives you a name. Please use normal letters, numbers and symbols.\n\"" );
@@ -1731,18 +2073,32 @@ static void G_NameRefusedNotice( gentity_t *ent, qboolean keptOld ) {
 
 static qboolean G_NameRefused( gentity_t *ent, const char *raw, qboolean keepsOld ) {
 	gclient_t	*cl = ent->client;
+	int			kind = 0;
+	char		hit[64];
 
-	if ( !g_nameStrict.integer || cl->pers.forceRename || ( ent->r.svFlags & SVF_BOT )
-			|| !G_NameHasForbiddenChars( raw ) ) {
+	hit[0] = '\0';
+	if ( !g_nameStrict.integer || cl->pers.forceRename || ( ent->r.svFlags & SVF_BOT ) ) {
+		return qfalse;
+	}
+	if ( G_NameHasForbiddenChars( raw ) ) {
+		kind = 1;
+	} else if ( ( g_nameStrict.integer & 2 ) && BN_IsOffensive( raw, hit, sizeof( hit ) ) ) {
+		kind = 2;
+	}
+	if ( !kind ) {
 		return qfalse;
 	}
 	if ( !cl->pers.nameRefusedTime || level.time - cl->pers.nameRefusedTime > 10000 ) {
 		cl->pers.nameRefusedTime = level.time ? level.time : 1;
-		G_LogPrintf( "NameRefused: %i\n", (int)( ent - g_entities ) );
-		if ( cl->pers.connected == CON_CONNECTED ) {
-			G_NameRefusedNotice( ent, keepsOld );
+		if ( kind == 2 ) {
+			G_LogPrintf( "NameRefused: %i offensive %s\n", (int)( ent - g_entities ), hit );
 		} else {
-			cl->pers.nameRefusedPending = keepsOld ? 2 : 1;	// told at ClientBegin
+			G_LogPrintf( "NameRefused: %i\n", (int)( ent - g_entities ) );
+		}
+		if ( cl->pers.connected == CON_CONNECTED ) {
+			G_NameRefusedNotice( ent, keepsOld, kind );
+		} else {
+			cl->pers.nameRefusedPending = ( keepsOld ? 2 : 1 ) + ( kind == 2 ? 10 : 0 );	// told at ClientBegin
 		}
 	}
 	return qtrue;
@@ -2251,6 +2607,9 @@ void ClientUserinfoChanged( int clientNum ) {
 		} else {
 			// no name yet: UnnamedPlayer, renamed by the server as usual
 			Q_strncpyz( client->pers.netname, "UnnamedPlayer", sizeof( client->pers.netname ) );
+			// also in the userinfo, so the refused name is never shown ("X was assigned the name Y")
+			Info_SetValueForKey( userinfo, "name", "UnnamedPlayer" );
+			trap_SetUserinfo( clientNum, userinfo );
 		}
 	}
 
@@ -2277,6 +2636,7 @@ void ClientUserinfoChanged( int clientNum ) {
             revertName = qtrue;
         }
         else if( client->sess.muted & CLMUTE_MUTED
+			&& *oldname	// x-ratoa: not on the first userinfo after a map change (oldname is empty)
 			&& !client->pers.forceRename)
         {
             trap_SendServerCommand( ent - g_entities,
@@ -2286,6 +2646,7 @@ void ClientUserinfoChanged( int clientNum ) {
         else if( G_TournamentSpecMuted() && g_tournamentMuteSpec.integer & MUTED_RENAME
 		       	&& ( client->sess.sessionTeam == TEAM_SPECTATOR 
 				&& client->pers.connected == CON_CONNECTED 
+				&& *oldname
 				&& !client->pers.forceRename)) {
             trap_SendServerCommand( ent - g_entities,
                 "print \"You cannot change your name while spectators are muted\n\"" );
@@ -3241,7 +3602,8 @@ void ClientBegin( int clientNum ) {
         
 	G_LogPrintf( "ClientBegin: %i\n", clientNum );
 	if ( client->pers.nameRefusedPending ) {
-		G_NameRefusedNotice( ent, client->pers.nameRefusedPending == 2 ? qtrue : qfalse );
+		G_NameRefusedNotice( ent, client->pers.nameRefusedPending % 10 == 2 ? qtrue : qfalse,
+			client->pers.nameRefusedPending >= 10 ? 2 : 1 );
 		client->pers.nameRefusedPending = 0;
 	}
 

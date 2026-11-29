@@ -1500,9 +1500,34 @@ void ClientThink_real( gentity_t *ent ) {
 		client->ps.speed *= 1.3;
 	}
 
+	// x-ratoa: offhand grapple - the hook on its own button (+button14 / +hook), whatever weapon is
+	// in hand. Only when the player has the hook at all (g_grapple / elimination_grapple).
+	if ( g_offhandGrapple.integer
+			&& ( client->ps.stats[STAT_WEAPONS] & ( 1 << WP_GRAPPLING_HOOK ) )
+			&& client->ps.pm_type == PM_NORMAL && client->ps.stats[STAT_HEALTH] > 0
+			&& ( ucmd->buttons & BUTTON_HOOK ) ) {
+		if ( !client->offhandHookHeld && !client->hook ) {
+			vec3_t		hfwd, hright, hup, hstart;
+			gentity_t	*h;
+
+			AngleVectors( client->ps.viewangles, hfwd, hright, hup );
+			CalcMuzzlePointOrigin( ent, client->oldOrigin, hfwd, hright, hup, hstart );
+			h = fire_grapple( ent, hstart, hfwd );
+			if ( h ) {
+				G_ImmediateLaunchMissile( h );
+			}
+		}
+		client->offhandHookHeld = qtrue;
+	} else if ( client->offhandHookHeld ) {
+		client->offhandHookHeld = qfalse;
+		if ( client->hook && !( client->ps.weapon == WP_GRAPPLING_HOOK && ( ucmd->buttons & BUTTON_ATTACK ) ) ) {
+			Weapon_HookFree( client->hook );
+		}
+	}
+
 	// Let go of the hook if we aren't firing
 	if ( client->ps.weapon == WP_GRAPPLING_HOOK &&
-		client->hook && !( ucmd->buttons & BUTTON_ATTACK ) ) {
+		client->hook && !( ucmd->buttons & BUTTON_ATTACK ) && !client->offhandHookHeld ) {
 		Weapon_HookFree(client->hook);
 	}
 

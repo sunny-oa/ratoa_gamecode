@@ -5,8 +5,16 @@ This branch is the game code running on an OpenArena server, based on
 branch `x-ratoa` (commit `9516a74`). See the commit messages for the list of
 changes; code comments mark them with `x-ratoa:`.
 
-The `qagame.qvm` built from this branch is byte-identical to the one the
-server distributes (md5 `d42f872baea06bfed0a9dd69914d88ce`).
+The QVMs built from this branch are byte-identical to the ones the server
+distributes:
+
+    qagame.qvm  7a7f97684c5261fffc46987e8bbdce35
+    cgame.qvm   a16aa2012e8a75db47e76a403b236ac1
+    ui.qvm      1c6c1fb92b47cf2ee690906f0772c7ac
+
+The name filter and the chat censor read word lists from text files in the
+server's game folder (`badnames-*.txt`, `chatcensor.txt`); those lists are
+server data and are not part of this repository.
 
 `ioq3-patches/` holds the patches for the dedicated server engine (ioq3).
 
