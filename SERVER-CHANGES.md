@@ -8,7 +8,7 @@ changes; code comments mark them with `x-ratoa:`.
 The QVMs built from this branch are byte-identical to the ones the server
 distributes:
 
-    qagame.qvm  7a7f97684c5261fffc46987e8bbdce35
+    qagame.qvm  4b43f7994b33fdd2bd3b5568a6d40e6b
     cgame.qvm   a16aa2012e8a75db47e76a403b236ac1
     ui.qvm      1c6c1fb92b47cf2ee690906f0772c7ac
 

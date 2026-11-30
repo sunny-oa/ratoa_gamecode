@@ -1207,7 +1207,8 @@ static void G_CheckBadPhysics( gentity_t *ent ) {
 	if ( !badVel && !badOrg ) {
 		return;
 	}
-	if ( level.time >= nextLog ) {		// at most once a second
+	// at most once a second; x-ratoa: review 12.11 - level.time starts from 0 on every map
+	if ( level.time >= nextLog || nextLog - level.time > 1000 ) {
 		nextLog = level.time + 1000;
 		G_LogPrintf( "BadPhysics: %i%s%s\n", (int)( ent - g_entities ),
 			badVel ? " velocity" : "", badOrg ? " origin" : "" );

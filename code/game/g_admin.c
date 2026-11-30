@@ -4438,8 +4438,10 @@ int G_admin_warn_check( gentity_t *ent )
         // Ignore Expired Warnings
         if( ( g_admin_warnings[ i ]->expires - t ) < 1 )
             continue;
-        //If a warning matches their IP or GUID
-        if( strstr( ip, g_admin_warnings[ i ]->ip ) || strstr( guid, g_admin_warnings[ i ]->guid ))
+        // x-ratoa: review 12.11 - a warning counts only for the same player (exact GUID).
+        // strstr() matched part of an IP (1.2.3.4 in 11.2.3.45), everyone on a shared IP,
+        // and a warning with an empty GUID/IP (a warned bot) matched every player.
+        if( g_admin_warnings[ i ]->guid[ 0 ] && !Q_stricmp( guid, g_admin_warnings[ i ]->guid ) )
         {
             numWarnings++;
         }

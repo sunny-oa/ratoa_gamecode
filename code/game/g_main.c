@@ -622,7 +622,7 @@ static cvarTable_t		gameCvarTable[] = {
         { &g_ambientSound, "g_ambientSound", "1", CVAR_ARCHIVE, 0, qfalse },
         { &g_rocketSpeed, "g_rocketSpeed", "1000", CVAR_ARCHIVE | CVAR_SERVERINFO, 0, qtrue },
         { &g_emptyServerCmd, "g_emptyServerCmd", "", CVAR_ARCHIVE, 0, qfalse },
-        { &g_rocketDirectDamage, "g_rocketDirectDamage", "100", CVAR_ARCHIVE | CVAR_SERVERINFO, 0, qtrue },
+        { &g_rocketDirectDamage, "g_rocketDirectDamage", "100", CVAR_ARCHIVE, 0, qtrue },	// x-ratoa: review 12.11 - not in serverinfo (full, clients don't use it)
 	// TODO: CVAR_ARCHIVE
         { &g_maxExtrapolatedFrames, "g_maxExtrapolatedFrames", "2", 0 , 0, qfalse },
 

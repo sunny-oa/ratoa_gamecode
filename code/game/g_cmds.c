@@ -3026,7 +3026,8 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 		color = COLOR_CYAN;
 		break;
 	case SAY_TELL:
-		if (G_FloodChatLimited(ent)) {
+		// x-ratoa: review 12.11 - the copy of a /tell sent back to its writer is not a second message
+		if (target != ent && G_FloodChatLimited(ent)) {
 			CR_Strike( ent );
 			return;
 		}

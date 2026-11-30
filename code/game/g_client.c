@@ -2890,7 +2890,8 @@ Sago: I am not happy with this exception
 	trap_SetConfigstring( CS_PLAYERS+clientNum, s );
 
 	// this is not the userinfo, more like the configstring actually
-	G_LogPrintf( "ClientUserinfoChanged: %i %s\\id\\%s\n", clientNum, s, Info_ValueForKey(userinfo, "cl_guid") );
+	// x-ratoa: review 12.11 - no newline here: the \ip\ part or the "\n" below ends the line
+	G_LogPrintf( "ClientUserinfoChanged: %i %s\\id\\%s", clientNum, s, Info_ValueForKey(userinfo, "cl_guid") );
 	if (g_logIPs.integer && !(ent->r.svFlags & SVF_BOT)) {
 		G_LogPrintf("\\ip\\%s\n", Info_ValueForKey(userinfo, "ip"));
 	} else {
