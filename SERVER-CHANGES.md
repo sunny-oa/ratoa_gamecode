@@ -10,7 +10,7 @@ distributes:
 
     qagame.qvm  4b43f7994b33fdd2bd3b5568a6d40e6b
     cgame.qvm   a16aa2012e8a75db47e76a403b236ac1
-    ui.qvm      1c6c1fb92b47cf2ee690906f0772c7ac
+    ui.qvm      69880469975eb24f467c06416a237df1
 
 The name filter and the chat censor read word lists from text files in the
 server's game folder (`badnames-*.txt`, `chatcensor.txt`); those lists are

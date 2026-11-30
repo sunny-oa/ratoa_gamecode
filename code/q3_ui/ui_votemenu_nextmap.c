@@ -142,7 +142,31 @@ static void VoteNextMapMenu_Cache( void )
 {
 	trap_R_RegisterShaderNoMip( ART_SELECT );
 	trap_R_RegisterShaderNoMip( ART_SELECTED );
+	trap_R_RegisterShaderNoMip( ART_UNKNOWNMAP );
 
+}
+
+/*
+ * Register the levelshot of map n. Must not be called while a frame is
+ * being drawn: creating a new shader in the middle of a frame makes the
+ * renderer walk its pending draw list (FixRenderCommandList) and can crash
+ * the client (SIGSEGV in FinishShader). So this is done when the menu
+ * opens, not from the draw function.
+ */
+static qhandle_t VoteNextMapMenu_RegisterLevelshot( int n ) {
+	qhandle_t h;
+
+	if (n < 0 || n >= NEXTMAPVOTE_MAP_NUM) {
+		return trap_R_RegisterShaderNoMip( ART_UNKNOWNMAP );
+	}
+	h = trap_R_RegisterShaderNoMip( va("levelshots/%s", nextmapvote_maplist.mapname[n]));
+	if( !h ) {
+		h = trap_R_RegisterShaderNoMip( va("levelthumbs/%s", nextmapvote_maplist.mapname[n]) );
+	}
+	if( !h ) {
+		h = trap_R_RegisterShaderNoMip( ART_UNKNOWNMAP );
+	}
+	return h;
 }
 
 static void VoteNextMapMenu_LevelshotDraw( void *self ) {
@@ -160,19 +184,7 @@ static void VoteNextMapMenu_LevelshotDraw( void *self ) {
 		n = 0;
 	}
 
-	if( !b->shader ) {
-		b->shader = trap_R_RegisterShaderNoMip( va("levelshots/%s", nextmapvote_maplist.mapname[n]));
-		if( !b->shader ) {
-			b->shader = trap_R_RegisterShaderNoMip( va("levelthumbs/%s", nextmapvote_maplist.mapname[n]) );
-		}
-		if( !b->shader ) {
-			b->shader = trap_R_RegisterShaderNoMip( ART_UNKNOWNMAP );
-		}
-	}
-
-	if( b->focuspic && !b->focusshader ) {
-		b->focusshader = trap_R_RegisterShaderNoMip( b->focuspic );
-	}
+	// shaders are registered in UI_VoteNextMapMenu (see VoteNextMapMenu_RegisterLevelshot)
 
 	x = b->generic.x;
 	y = b->generic.y;
@@ -292,6 +304,14 @@ void UI_VoteNextMapMenu( void ) {
 
     if (!UI_VoteNextMapParseMaps()) {
 	    return;
+    }
+
+    // register all pictures now, outside of any frame
+    for (i=0; i<NMV_MAX_MAPSPERPAGE; i++)
+    {
+    	s_votemenu_nextmap.mappics[i].shader = VoteNextMapMenu_RegisterLevelshot( i );
+    	s_votemenu_nextmap.mappics[i].focusshader = trap_R_RegisterShaderNoMip( ART_SELECTED );
+    	s_votemenu_nextmap.mapbuttons[i].focusshader = trap_R_RegisterShaderNoMip( ART_SELECT );
     }
 
     UI_PushMenu( &s_votemenu_nextmap.menu );
